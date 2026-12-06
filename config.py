@@ -16,7 +16,7 @@ MODEL_TYPE = "vanilla"
 # Folder containing one sub-folder per FEM case (case_000001, case_000002, ...).
 # Each case folder holds the CSV files exported by the MATLAB generator
 # (see "Dataset format" in README.md).
-DATASET_ROOT = Path("data/medium_mesh")
+DATASET_ROOT = Path("data/medium_mesh/fields")
 
 OUTPUT_ROOT = Path(f"gnn_{MODEL_TYPE}_results")
 CHECKPOINT_DIR = OUTPUT_ROOT / "checkpoints"
@@ -111,19 +111,22 @@ EXCLUDE_INVALID_CASES = True
 
 # Train/validate on one mesh resolution, test on the others.
 MESH_ROOTS = {
-    "fine":   Path("data/fine_mesh"),     # 2-6 mm elements
-    "medium": Path("data/medium_mesh"),   # 6-12 mm elements
-    "coarse": Path("data/coarse_mesh"),   # 12-20 mm elements
+    "fine":   Path("data/fine_mesh/fields"),     # lc = 2-6 mm
+    "medium": Path("data/medium_mesh/fields"),   # lc = 6-12 mm
+    "coarse": Path("data/coarse_mesh/fields"),   # lc = 12-20 mm
 }
 
 TRAIN_MESH = "fine"                  # used for train + validation (+ in-distribution test)
 EVAL_MESHES = ["medium", "coarse"]   # used ONLY for testing
 
-# If the medium/coarse datasets are the SAME geometries/load cases
-# re-meshed (same case_XXXXXX names), keep this True: only the cases whose
-# fine-mesh version is in the fine TEST split are used. Otherwise a medium
-# case could be a re-meshed copy of a geometry the network trained on
-# (leakage). Set False only if medium/coarse are independent geometries.
+# If the datasets were generated with the SAME seed (cfg.seed in
+# generateFEMDataset.m), case_XXXXXX is the same geometry and load on every
+# mesh. Then keep this True: only cases whose fine-mesh version is in the fine
+# TEST split are used, otherwise a medium case could be a re-meshed copy of a
+# geometry the network trained on (leakage).
+# The results in results/mesh_transfer_gatv2 used datasets generated WITHOUT a
+# fixed seed, so equal names were different geometries and this filter only
+# selected a random subset (no leakage either way).
 MATCH_EVAL_CASES_TO_FINE_TEST = True
 
 TRANSFER_OUTPUT_ROOT = Path(f"gnn_{MODEL_TYPE}_mesh_transfer")

@@ -40,13 +40,42 @@ Two message-passing models are implemented and compared on the same data:
 
 Running a full FEM solve for every new design is slow. A trained GNN gives the complete displacement and stress field of a new geometry in a single forward pass.
 
-The FEM dataset is produced by my MATLAB + Gmsh FEM solver, modified into an automated dataset generator:
+The repository covers the full pipeline:
 
-**FEM solver / dataset generator:** [FEM-Stress-Concentration-Pipeline](https://github.com/hemakumarsurapu2021-hub/FEM-Stress-Concentration-Pipeline)
+- **Data generation (MATLAB + Gmsh), in [`dataset_generation/`](dataset_generation).** This is my Q4 FEM solver from [FEM-Stress-Concentration-Pipeline](https://github.com/hemakumarsurapu2021-hub/FEM-Stress-Concentration-Pipeline), extended into an automated dataset generator. Every case is a quarter model of a plate with an elliptical hole in plane stress, with randomly sampled geometry, material, thickness, edge traction and mesh size. Each case is meshed with Gmsh, solved in MATLAB, and its mesh and nodal results are exported as CSV files.
+- **GNN surrogate (Python, PyTorch Geometric):** the rest of this repository, described below.
 
-Every FEM case is a quarter model of a plate with an elliptical hole under plane stress. Cases differ in geometry and in the parameters sampled by the generator. Each case is meshed with Gmsh, solved in MATLAB, and its mesh and nodal results are exported as CSV files.
+### FEM problem
 
-This repository takes those CSV files and:
+```text
+  y
+  ▲
+H ┌──────────────────────┐
+  │                      │
+  │                      │ ◄── traction (tx, ty) on the right edge x = W
+  │                      │      tx: normal, ty: tangential (shear)
+b ┤╮                     │
+  │ ╲                    │
+  │  │  ellipse a × b    │
+  └──┴───────────────────┘──► x
+  0  a                   W
+
+  symmetry BCs:  ux = 0 on x = 0,   uy = 0 on y = 0
+```
+
+Sampled independently for every case:
+
+| Parameter | Range | | Parameter | Range |
+|---|---|---|---|---|
+| Ellipse semi-axes `a`, `b` | 20–35 mm, 35–60 mm | | Young's modulus `E` | 50–210 GPa |
+| Plate size `W`, `H` | 200–300 mm | | Poisson's ratio `ν` | 0.25–0.40 |
+| Thickness `t` | 3–8 mm | | Traction `tx` (normal), `ty` (shear) | 5–20 MPa, 0–15 MPa |
+
+Element type: 4-node quadrilateral (Q4), 2×2 Gauss integration. The nodal stresses used as targets are Gauss-point stresses averaged per element and then over all elements sharing a node. Details and modelling notes: [`dataset_generation/README.md`](dataset_generation/README.md).
+
+### GNN pipeline
+
+The Python code takes the exported CSV files and:
 
 1. Converts every FEM mesh into a graph (mesh nodes → graph nodes, mesh connectivity → graph edges)
 2. Validates every case and excludes broken cases automatically
@@ -60,10 +89,10 @@ This repository takes those CSV files and:
 ## Workflow
 
 ```text
- MATLAB + Gmsh generator (separate repo)
+ dataset_generation/generateFEMDataset.m   (MATLAB + Gmsh)
         │   one folder of CSV files per FEM case
         ▼
- data/<mesh>/case_XXXXXX/*.csv
+ data/<mesh>/fields/case_XXXXXX/*.csv
         │
         ▼
  dataset.py ──── validate cases ──── CSV → PyG graph ──── .pt graph cache
@@ -92,13 +121,15 @@ This repository takes those CSV files and:
 | Edge features (3) | `dx, dy, length` |
 | Targets (6 per node) | `Ux, Uy, sigma_xx, sigma_yy, tau_xy, von_mises` |
 
-Three mesh resolutions of the dataset were generated:
+Three datasets were generated. They differ only in the range of the far-field element size `lc`; Gmsh refines the mesh near the hole down to `lc/5`.
 
-| Mesh | Element size | Cases used |
+| Mesh | `lc` range | Cases used |
 |---|---|---|
 | Fine | 2–6 mm | 2,000 |
 | Medium | 6–12 mm | 10,000 |
 | Coarse | 12–20 mm | 9,917 of 10,000 (83 cases had missing CSV files and were excluded automatically) |
+
+The three datasets were generated in separate runs without a fixed random seed, so a case name such as `case_000001` is a **different** geometry and load in each dataset.
 
 ---
 
@@ -139,6 +170,11 @@ GATv2 instead weights each neighbour with a learned attention score computed fro
 ```text
 FEM-GNN-Stress-Field-Surrogate/
 │
+├── dataset_generation/       # MATLAB + Gmsh FEM dataset generator (own README)
+│   ├── generateFEMDataset.m  #   main script: loop over cases
+│   ├── sampleDatasetParameters.m, runDatasetCase.m, saveFieldData.m, ...
+│   └── Elliptical_Hole_quad.geo
+│
 ├── config.py                 # paths, model selection, hyperparameters
 ├── dataset.py                # CSV -> PyG graph, validation, graph cache
 ├── normalization.py          # train-only z-score normalization
@@ -172,6 +208,7 @@ FEM-GNN-Stress-Field-Surrogate/
 
 | File | Run it? | What it does | Input | Output |
 |---|---|---|---|---|
+| `dataset_generation/generateFEMDataset.m` | **Yes** (MATLAB, once per dataset) | Samples parameters, meshes with Gmsh, solves FEM, exports every case. See [its README](dataset_generation/README.md) for all MATLAB files | Parameter ranges, Gmsh path | `data/<mesh>/fields/case_XXXXXX/*.csv`, `fem_dataset.csv` |
 | `config.py` | No (edited) | All settings: dataset path, model choice, hyperparameters, output folders | — | Creates output folders when imported |
 | `dataset.py` | No (imported) | Reads one case folder of CSVs into a PyG `Data` graph, checks every case for errors, builds the `.pt` graph cache | Case folders in `data/` | Graph objects, `graph_cache/*.pt` |
 | `normalization.py` | No (imported) | Z-score normalization of node features, edge features and targets; converts predictions back to mm / MPa | Training graphs | Mean/std tensors (saved inside checkpoints) |
@@ -197,33 +234,43 @@ pip install -r requirements.txt
 
 Install PyTorch for your CUDA version first ([pytorch.org](https://pytorch.org/get-started/locally/)), then PyTorch Geometric. A CUDA GPU is recommended: on CPU, mixed precision is switched off automatically and training is much slower.
 
-### 2. Get the dataset
+### 2. Generate the dataset
 
-The dataset is not included in this repository (tens of thousands of cases). Generate it with the [MATLAB generator](https://github.com/hemakumarsurapu2021-hub/FEM-Stress-Concentration-Pipeline) and place it as:
+The dataset is not included in this repository (tens of thousands of cases). Generate it in MATLAB with [`dataset_generation/`](dataset_generation/README.md):
+
+1. Set `cfg.gmshPath`, `cfg.numCases` and `cfg.outputRoot` (e.g. `../data/medium_mesh`) in `generateFEMDataset.m`
+2. Set the `lc` range in `sampleDatasetParameters.m` (medium: 6–12 mm)
+3. Run `generateFEMDataset` from the `dataset_generation/` folder
+
+This creates:
 
 ```text
 data/medium_mesh/
-    case_000001/
-        node_features.csv     # [N, 9]  x, y, E, nu, t, tx, ty, BCx, BCy
-        coordinates.csv       # [N, 2]  node coordinates
-        edge_index.csv        # [2, E]  mesh connectivity, 1-based (MATLAB)
-        edge_features.csv     # [E, 3]  dx, dy, length
-        Ux.csv                # [N]     FEM results at every node
-        Uy.csv
-        sigma_xx.csv
-        sigma_yy.csv
-        tau_xy.csv
-        von_mises.csv
-    case_000002/
-    ...
+    fem_dataset.csv           # one row of scalar results per case (not used for training)
+    fields/                   # <- DATASET_ROOT in config.py
+        case_000001/
+            node_features.csv     # [N, 9]  x, y, E, nu, t, tx, ty, BCx, BCy
+            coordinates.csv       # [N, 2]  node coordinates
+            edge_index.csv        # [E, 2]  mesh edges, both directions, 1-based (MATLAB)
+            edge_features.csv     # [E, 3]  dx, dy, length
+            Ux.csv                # [N]     FEM results at every node
+            Uy.csv
+            sigma_xx.csv
+            sigma_yy.csv
+            tau_xy.csv
+            von_mises.csv
+            ...                   # extra files (strains, elements, .msh, results.mat) not used by Python
+        case_000002/
+        ...
 ```
 
-All CSV files have no header row (MATLAB export). `N` = number of mesh nodes, `E` = number of edges.
+All CSV files have no header row (MATLAB export). `N` = number of mesh nodes, `E` = number of directed edges. `dataset.py` accepts `edge_index` as `[E, 2]` or `[2, E]`.
 
 ### 3. Run order
 
 | Step | Command / action | What happens |
 |---|---|---|
+| 0 | Generate the dataset in MATLAB (see above) | One folder per FEM case |
 | 1 | Edit `config.py`: set `DATASET_ROOT` and `MODEL_TYPE` | Chooses the data and the model |
 | 2 | `python train.py` | Trains and evaluates; everything is saved to `gnn_<model>_results/` |
 | 3 | Open `gnn_<model>_results/reports/test_metrics.csv` and `plots/` | Check accuracy (see [Outputs](#outputs-reports-and-plots)) |
@@ -296,7 +343,7 @@ All plots come from `plots.py`, are called at the end of `train.py`, and are sav
 | Setting | Default | What changing it does |
 |---|---|---|
 | `MODEL_TYPE` | `"vanilla"` | `"vanilla"` or `"gat"` |
-| `DATASET_ROOT` | `data/medium_mesh` | Which dataset / mesh resolution to train on |
+| `DATASET_ROOT` | `data/medium_mesh/fields` | Which dataset / mesh resolution to train on |
 | `MAX_CASES` | 10,000 | Use fewer cases for a quick test or a data-size study |
 | `VAL_RATIO`, `TEST_RATIO` | 0.10, 0.10 | Validation / test fraction (the rest is training) |
 | `HIDDEN_DIM` | 64 | Width of every layer; largest effect on parameter count |
@@ -322,6 +369,15 @@ All plots come from `plots.py`, are called at the end of `train.py`, and are sav
 | Number of message-passing layers | Add or remove `conv` layers in `MessagePassingNetwork` (both model files) |
 | Encoder / decoder size | `NodeEncoder`, `EdgeEncoder`, `FieldDecoder` |
 | Loss function (e.g. weight stresses more than displacements) | `criterion` in `train.py` |
+
+### Changes in the dataset generator (MATLAB)
+
+| Change | Where |
+|---|---|
+| Parameter ranges (geometry, material, loads) | `dataset_generation/sampleDatasetParameters.m` |
+| Mesh resolution | `lc` range in `sampleDatasetParameters.m` |
+| Mesh refinement near the hole (`lc/5` within 20 mm) | `Field[2]` in `dataset_generation/Elliptical_Hole_quad.geo` |
+| Number of cases, random seed, output folder | `cfg` block in `dataset_generation/generateFEMDataset.m` |
 
 ### Suggested experiments
 
@@ -405,7 +461,9 @@ Scores are not directly comparable across mesh resolutions: a coarse mesh resolv
 
 ### Mesh transfer: train on fine, test on medium and coarse
 
-GATv2 trained on the fine mesh only (`train_mesh_transfer.py`), then tested on held-out cases of all three resolutions. Medium and coarse test cases are restricted to geometries in the fine-mesh test split, so no test geometry was seen during training. In every row the reference is the FEM solution **on that test mesh**.
+GATv2 trained on the fine mesh only (`train_mesh_transfer.py`), then tested on held-out cases of all three resolutions. In every row the reference is the FEM solution **on that test mesh**.
+
+The medium and coarse test cases come from the separately generated medium and coarse datasets (50 cases each). Those datasets used their own random parameters, so these are **not** the fine test geometries meshed more coarsely. They are different geometries and loads drawn from the same parameter ranges. None of them was seen in training.
 
 | Test mesh | Test cases | Mean R² | Von Mises R² | Von Mises Rel. L2 | τxy R² | Ux R² |
 |---|---|---|---|---|---|---|
@@ -419,12 +477,12 @@ GATv2 trained on the fine mesh only (`train_mesh_transfer.py`), then tested on h
 
 The two images are different test cases (the middle case of each test set).
 
-- **Fine:** the GNN captures the stress concentration at the hole. The largest error is at the bottom-right corner, where the FEM solution has a local stress peak that the model under-predicts.
+- **Fine:** the GNN captures the stress concentration at the hole. The largest error is at the bottom-right corner. There the shear traction `ty` acts on a node that is held at `uy = 0`, which gives a sharp local stress peak in the FEM solution that the model under-predicts (see [modelling notes](dataset_generation/README.md#modelling-notes)).
 - **Coarse:** the overall pattern is right, but the peak at the hole edge is clearly under-predicted (error up to ≈ 54 MPa at the hole edge).
 
 **Why the scores drop.** Two effects contribute, and this experiment does not separate them:
 
-1. **The reference itself is less accurate on coarser meshes.** The medium and coarse targets are FEM solutions on coarser meshes, and coarse-mesh FEM is less accurate, especially for stresses near the hole. A model that learned fine-mesh behaviour can disagree with a coarse-mesh FEM reference even where its prediction is closer to the true solution. Part of the R² drop is therefore a reference mismatch, not model error. This fits the medium mesh: the highest von Mises prediction (132.6 MPa) is slightly *above* the medium FEM peak (127.1 MPa), as expected if the model reproduces the sharper fine-mesh peak.
+1. **The reference itself is less accurate on coarser meshes.** The medium and coarse targets are FEM solutions on coarser meshes, and coarse-mesh FEM is less accurate, especially for stresses near the hole. The nodal averaging of stresses smooths peaks further on coarse meshes. A model that learned fine-mesh behaviour can disagree with a coarse-mesh FEM reference even where its prediction is closer to the true solution. Part of the R² drop is therefore a reference mismatch, not model error. This fits the medium mesh: the highest von Mises prediction (132.6 MPa) is slightly *above* the medium FEM peak (127.1 MPa), as expected if the model reproduces the sharper fine-mesh peak.
 2. **The model sees inputs it was never trained on.** Coarse graphs have much longer edges (many outside the training range of `dx, dy, length`) and fewer nodes, and 3 message-passing steps cover a much larger physical distance than on the fine mesh.
 
 The data shows that effect 2 is real on the coarse mesh:
@@ -432,7 +490,9 @@ The data shows that effect 2 is real on the coarse mesh:
 - The highest von Mises prediction on the coarse test set is 80.3 MPa, against a coarse FEM peak of 125.2 MPa. A coarse mesh already *under*-estimates the true peak, so a model that reproduced the more accurate fine-mesh solution would predict a *higher* peak than coarse FEM, not a lower one.
 - Displacements converge much faster with mesh refinement than stresses, so coarse-mesh FEM displacements are close to the fine-mesh ones. They still drop (Uy R² 0.918 → 0.831).
 
-**Conclusion:** part of the drop on medium and coarse meshes comes from comparing against a less accurate FEM reference. On the coarse mesh the model also genuinely under-predicts the stress concentration, so it does not transfer reliably to much coarser meshes than it was trained on. The clean way to separate the two effects is to interpolate the fine-mesh FEM solution of the same geometry onto the coarse nodes. Then compare (a) coarse FEM vs fine FEM, which is the discretization gap alone, and (b) GNN vs fine FEM, which is the model error against the better reference (see [Next Steps](#next-steps)).
+**Conclusion:** part of the drop on medium and coarse meshes comes from comparing against a less accurate FEM reference. On the coarse mesh the model also genuinely under-predicts the stress concentration, so it does not transfer reliably to much coarser meshes than it was trained on.
+
+The current data cannot measure how large each effect is, because the three datasets contain different geometries. Separating them needs **paired** datasets: the same cases generated at all three `lc` ranges with the same seed (`cfg.seed` in `generateFEMDataset.m`). Then interpolate the fine-mesh FEM solution onto the coarse nodes of the same case and compare (a) coarse FEM vs fine FEM, which is the discretization gap alone, and (b) GNN vs fine FEM, which is the model error against the better reference (see [Next Steps](#next-steps)).
 
 ### Training time
 
@@ -453,6 +513,8 @@ These timings come from single runs. Repeat runs of the same GATv2 configuration
 - σyy and τxy are the hardest fields (Rel. L2 ≈ 0.2–0.27 on the medium mesh); the largest errors are near the hole, where stress gradients are highest.
 - The mesh-transfer medium/coarse test sets contain only 50 cases each, and only GATv2 was tested for mesh transfer.
 - Neither model is rotation-equivariant: the network sees raw `x, y, dx, dy`, so a rotated geometry is a new input to it.
+- Targets are nodal-averaged FEM stresses, which under-estimate the peak at the hole, more on coarse meshes.
+- With shear traction `ty ≠ 0` the quarter model is not a uniformly loaded full plate, and the bottom-right corner (shear traction on a node with `uy = 0`) has a local stress peak. The dataset is a valid set of boundary-value problems for a surrogate, but not a classical stress-concentration benchmark ([modelling notes](dataset_generation/README.md#modelling-notes)).
 
 ---
 
@@ -473,13 +535,13 @@ MAPE is not used: displacement and stress components cross zero, which makes per
 - The split is done on whole FEM cases, never on individual nodes.
 - Normalization statistics are computed on the training cases only and reused unchanged for validation and test.
 - The best checkpoint is selected on validation loss; the test set is used once, at the end.
-- In the mesh-transfer experiment, medium/coarse test cases are restricted to geometries from the fine-mesh test split.
+- In the mesh-transfer experiment, the medium/coarse test cases come from separately generated datasets with their own random geometries, so none of them was seen in training. If paired datasets are generated with the same seed, `MATCH_EVAL_CASES_TO_FINE_TEST = True` in `config.py` keeps only cases whose fine-mesh version is in the fine test split.
 
 ---
 
 ## Next Steps
 
-- Separate discretization error from model error in the mesh-transfer experiment, by interpolating the fine-mesh FEM solution onto the coarse nodes as described above.
+- Generate paired fine/medium/coarse datasets (same seed, only `lc` changed) and separate discretization error from model error in the mesh-transfer experiment, as described above.
 - Train on mixed mesh resolutions to make the model resolution-independent.
 - Multi-seed comparison of vanilla vs GATv2.
 - This project led into my M.Tech research at IISc on **rotation-equivariant GNNs (MeshGraphNets, MACE) for FEM stress-field prediction**, which aims for models whose predictions transform correctly when the geometry is rotated.

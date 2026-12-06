@@ -192,7 +192,8 @@ def main():
 
     # One cache folder per dataset: case names (case_000001, ...) repeat
     # across datasets, so a shared folder would silently reuse old graphs.
-    GRAPH_CACHE_DIR = OUTPUT_ROOT / "graph_cache" / DATASET_ROOT.name
+    # e.g. data/medium_mesh/fields -> graph_cache/medium_mesh_fields
+    GRAPH_CACHE_DIR = OUTPUT_ROOT / "graph_cache" / "_".join(DATASET_ROOT.parts[-2:])
     build_graph_cache(case_folders, GRAPH_CACHE_DIR)
 
     # --------------------------------------------------------
