@@ -1,0 +1,23 @@
+{
+  "train_mesh": "fine",
+  "eval_meshes": [
+    "medium",
+    "coarse"
+  ],
+  "match_eval_cases_to_fine_test": true,
+  "train_cases": 1600,
+  "validation_cases": 200,
+  "test_cases": {
+    "fine_test": 200,
+    "medium_test": 50,
+    "coarse_test": 50
+  },
+  "best_validation_mse": 0.10410027983038525,
+  "test_normalized_mse": {
+    "fine_test": 0.09245096242187473,
+    "medium_test": 0.1468010127946399,
+    "coarse_test": 0.31023398377841577
+  },
+  "device": "cuda",
+  "total_parameters": 165606
+}

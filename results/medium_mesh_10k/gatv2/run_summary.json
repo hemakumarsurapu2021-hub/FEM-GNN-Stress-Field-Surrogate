@@ -1,0 +1,13 @@
+{
+  "requested_cases": 10000,
+  "valid_cases_used": 10000,
+  "invalid_cases_excluded": 0,
+  "train_cases": 8000,
+  "validation_cases": 1000,
+  "test_cases": 1000,
+  "batch_size_graphs": 8,
+  "best_validation_mse": 0.042120095722081925,
+  "test_normalized_mse": 0.04464535573544293,
+  "device": "cuda",
+  "total_parameters": 165606
+}

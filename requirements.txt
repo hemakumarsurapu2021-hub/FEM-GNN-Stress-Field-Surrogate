@@ -1,0 +1,7 @@
+# Install PyTorch for your CUDA version first: https://pytorch.org/get-started/locally/
+torch>=2.3
+torch_geometric
+numpy
+pandas
+scikit-learn
+matplotlib
